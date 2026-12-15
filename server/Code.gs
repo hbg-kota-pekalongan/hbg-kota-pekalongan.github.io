@@ -289,10 +289,201 @@ function sekaliSaja_(b, s, fn) {
   });
 }
 
+// ---------- Pendaftaran dan persetujuan akun ----------
+
+var PERAN_DAFTAR = ['GURU', 'KS', 'PENGAWAS', 'PENILIK', 'DINAS'];
+
+function ksAktif_(npsn) {
+  return baca_('AKUN').filter(function (a) { return a.peran === 'KS' && a.status === 'AKTIF' && String(a.npsn) === String(npsn); })[0] || null;
+}
+
+function binaanDari_(a) {
+  return String(a.binaan || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+}
+
+function daftarMgmp_() {
+  return baca_('KOMUNITAS').filter(function (k) { return k.jenis === 'MGMP'; }).map(function (k) { return { id: k.id, nama: k.nama }; });
+}
+
+function aksiCekSekolah_(b) {
+  var npsn = teks_(b.npsn, 'NPSN', true, 20);
+  var sk = sekolah_(npsn);
+  if (!sk) galat_('TIDAK_ADA', 'NPSN tidak ditemukan. Periksa lagi, atau hubungi Admin Dinas.');
+  return {
+    sekolah: { npsn: String(sk.npsn), nama: sk.nama, jenjang: sk.jenjang, kecamatan: sk.kecamatan },
+    adaKs: !!ksAktif_(npsn),
+    mgmp: sk.jenjang === 'SMP' ? daftarMgmp_() : []
+  };
+}
+
+function cocokSerah_(npsn, kode) {
+  if (!/^\d{6}$/.test(String(kode || ''))) return null;
+  var sidik = sidikHex_(npsn + '|' + kode), now = sekarang_();
+  return baca_('SERAH').filter(function (r) {
+    return String(r.npsn) === String(npsn) && r.sidik === sidik && Date.parse(r.kedaluwarsa) > now;
+  })[0] || null;
+}
+
+function aksiDaftar_(b, s) {
+  if (s.akun) return { akun: objekAkunPublik_(s.akun, s) };
+  var peran = String(b.peran || '');
+  if (PERAN_DAFTAR.indexOf(peran) < 0) galat_('TIDAK_VALID', 'Pilih peran.');
+  var d = {
+    gelarDepan: teks_(b.gelarDepan, 'Gelar depan', false, 40),
+    nama: teks_(b.nama, 'Nama lengkap', true, 120),
+    gelarBelakang: teks_(b.gelarBelakang, 'Gelar belakang', false, 60),
+    kepegawaian: String(b.kepegawaian || ''),
+    nip: teks_(b.nip, 'NIP', false, 18),
+    tempatLahir: teks_(b.tempatLahir, 'Tempat lahir', true, 80),
+    tglLahir: tglIso_(b.tglLahir)
+  };
+  if (KEPEGAWAIAN.indexOf(d.kepegawaian) < 0) galat_('TIDAK_VALID', 'Pilih status kepegawaian.');
+  var salahNip = periksaNip_(d.nip, d.kepegawaian);
+  if (salahNip) galat_('TIDAK_VALID', salahNip);
+  if (!d.tglLahir || !formatTanggal_(d.tglLahir)) galat_('TIDAK_VALID', 'Tanggal lahir wajib diisi.');
+  var npsn = '', mgmp = '';
+  if (peran === 'GURU' || peran === 'KS') {
+    npsn = teks_(b.npsn, 'NPSN', true, 20);
+    var sk = sekolah_(npsn);
+    if (!sk) galat_('TIDAK_ADA', 'NPSN tidak ditemukan. Periksa lagi, atau hubungi Admin Dinas.');
+    if (sk.jenjang === 'SMP' && peran === 'GURU') {
+      mgmp = String(b.mgmp || '');
+      var k = komunitas_(mgmp);
+      if (!k || k.jenis !== 'MGMP') galat_('TIDAK_VALID', 'Pilih MGMP.');
+    }
+  }
+  return denganKunci_(function () {
+    var ada = cariAkun_(s.email, s.sub);
+    if (ada) return { akun: objekAkunPublik_(ada, s) };
+    var status = 'MENUNGGU', oleh = '';
+    if (peran === 'KS') {
+      var lama = ksAktif_(npsn);
+      if (lama) {
+        var serah = cocokSerah_(npsn, b.kodeSerah);
+        if (!serah) galat_('DITOLAK', 'Sekolah ini sudah punya Kepala Sekolah di aplikasi. Minta kode serah terima dari beliau, atau hubungi Dinas.');
+        ubah_('AKUN', lama._baris, { peran: 'GURU' });
+        kosongkan_('SERAH', serah._baris);
+        catat_(lama.id, 'serahTerima', npsn);
+        oleh = 'serah terima';
+      } else oleh = 'otomatis';
+      status = 'AKTIF';
+    }
+    var akun = Object.assign({ id: idBaru_(), email: s.email, sub: s.sub, peran: peran, status: status, npsn: npsn, mgmp: mgmp,
+      dibuat: iso_(sekarang_()), disetujuiOleh: oleh }, d);
+    tambah_('AKUN', akun);
+    catat_(akun.id, 'daftar', peran);
+    return { akun: objekAkunPublik_(akunId_(akun.id), s) };
+  });
+}
+
+// Bolehkah pemanggil (akun aktif) memutuskan pendaftaran akun target?
+function bolehSetujui_(oleh, s, target) {
+  if (!target || target.status !== 'MENUNGGU') return false;
+  if (s.super) return true;
+  if (!oleh || oleh.status !== 'AKTIF') return false;
+  if (target.peran === 'GURU') {
+    var ks = ksAktif_(target.npsn);
+    if (ks) return oleh.id === ks.id;
+    if (oleh.peran === 'ADMIN') return true;
+    if (oleh.peran === 'PENGAWAS' || oleh.peran === 'PENILIK') return binaanDari_(oleh).indexOf(String(target.npsn)) >= 0;
+    return false;
+  }
+  if (['PENGAWAS', 'PENILIK', 'DINAS'].indexOf(target.peran) >= 0) return oleh.peran === 'ADMIN';
+  return false;
+}
+
+function aksiDaftarPendaftar_(b, s) {
+  var a = wajibAkun_(s);
+  if (!s.super && ['KS', 'PENGAWAS', 'PENILIK', 'ADMIN'].indexOf(a.peran) < 0) galat_('DITOLAK', 'Bapak/Ibu tidak berwenang untuk tindakan ini.');
+  var hasil = baca_('AKUN').filter(function (t) { return bolehSetujui_(a, s, t); });
+  return { akun: hasil.map(function (t) { return objekAkunPublik_(t); }) };
+}
+
+function aksiPutuskanAkun_(b, s) {
+  var a = wajibAkun_(s);
+  return sekaliSaja_(b, s, function () {
+    var t = akunId_(String(b.idAkun || ''));
+    if (!bolehSetujui_(a, s, t)) galat_('DITOLAK', 'Bapak/Ibu tidak berwenang menyetujui akun ini.');
+    ubah_('AKUN', t._baris, { status: b.setuju === true ? 'AKTIF' : 'DITOLAK', disetujuiOleh: a.id });
+    catat_(a.id, b.setuju === true ? 'setujuiAkun' : 'tolakAkun', t.id);
+    return { akun: objekAkunPublik_(akunId_(t.id)) };
+  });
+}
+
+// KS boleh mengelola guru sekolahnya; Admin boleh mengelola siapa pun.
+function bolehKelola_(oleh, s, target) {
+  if (!target) return false;
+  if (s.super || (oleh.peran === 'ADMIN' && oleh.status === 'AKTIF')) return true;
+  return oleh.peran === 'KS' && oleh.status === 'AKTIF' && target.peran === 'GURU' && String(target.npsn) === String(oleh.npsn);
+}
+
+function aksiGantiEmail_(b, s) {
+  var a = wajibAkun_(s);
+  var email = normalEmail_(b.emailBaru);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 120) galat_('TIDAK_VALID', 'Alamat email tidak sah.');
+  return sekaliSaja_(b, s, function () {
+    var t = akunId_(String(b.idAkun || ''));
+    if (!bolehKelola_(a, s, t)) galat_('DITOLAK', 'Bapak/Ibu tidak berwenang mengubah akun ini.');
+    var dipakai = baca_('AKUN').filter(function (x) { return x.id !== t.id && normalEmail_(x.email) === email; })[0];
+    if (dipakai) galat_('DITOLAK', 'Email ini sudah dipakai akun lain.');
+    ubah_('AKUN', t._baris, { email: email, sub: '' });
+    catat_(a.id, 'gantiEmail', t.id);
+    return { akun: objekAkunPublik_(akunId_(t.id)) };
+  });
+}
+
+function aksiLepasTautan_(b, s) {
+  var a = wajibAkun_(s);
+  return sekaliSaja_(b, s, function () {
+    var t = akunId_(String(b.idAkun || ''));
+    if (!bolehKelola_(a, s, t)) galat_('DITOLAK', 'Bapak/Ibu tidak berwenang mengubah akun ini.');
+    ubah_('AKUN', t._baris, { email: '', sub: '' });
+    catat_(a.id, 'lepasTautan', t.id);
+    return { akun: objekAkunPublik_(akunId_(t.id)) };
+  });
+}
+
+function aksiBuatKodeSerah_(b, s) {
+  var a = wajibPeran_(s, ['KS']);
+  return denganKunci_(function () {
+    baca_('SERAH').filter(function (r) { return String(r.npsn) === String(a.npsn); })
+      .forEach(function (r) { kosongkan_('SERAH', r._baris); });
+    var kode = ('000000' + Math.floor(Math.random() * 1000000)).slice(-6);
+    var sampai = sekarang_() + 7 * 24 * 3600 * 1000;
+    tambah_('SERAH', { npsn: String(a.npsn), sidik: sidikHex_(a.npsn + '|' + kode), kedaluwarsa: iso_(sampai), oleh: a.id });
+    catat_(a.id, 'buatKodeSerah', a.npsn);
+    return { kode: kode, berlakuSampai: iso_(sampai) };
+  });
+}
+
+function aksiAngkatAdmin_(b, s) {
+  if (!s.super) galat_('DITOLAK', 'Hanya pengembang aplikasi yang dapat mengangkat Admin Dinas.');
+  return sekaliSaja_(b, s, function () {
+    var t = akunId_(String(b.idAkun || ''));
+    if (!t || ['DINAS', 'ADMIN'].indexOf(t.peran) < 0) galat_('TIDAK_VALID', 'Hanya akun Dinas yang dapat diangkat menjadi Admin Dinas.');
+    ubah_('AKUN', t._baris, { peran: b.jadikan === true ? 'ADMIN' : 'DINAS', status: 'AKTIF' });
+    catat_(s.akun ? s.akun.id : '', b.jadikan === true ? 'angkatAdmin' : 'cabutAdmin', t.id);
+    return { akun: objekAkunPublik_(akunId_(t.id)) };
+  });
+}
+
+function aksiSaya_(b, s) {
+  return { akun: objekAkunPublik_(s.akun, s), email: s.email };
+}
+
 // ---------- Daftar aksi ----------
 
 var AKSI = {
-  masuk: aksiMasuk_
+  masuk: aksiMasuk_,
+  saya: aksiSaya_,
+  cekSekolah: aksiCekSekolah_,
+  daftar: aksiDaftar_,
+  daftarPendaftar: aksiDaftarPendaftar_,
+  putuskanAkun: aksiPutuskanAkun_,
+  gantiEmail: aksiGantiEmail_,
+  lepasTautan: aksiLepasTautan_,
+  buatKodeSerah: aksiBuatKodeSerah_,
+  angkatAdmin: aksiAngkatAdmin_
 };
 var AKSI_TANPA_SESI = { masuk: true };
 
