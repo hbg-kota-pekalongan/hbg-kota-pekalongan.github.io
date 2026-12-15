@@ -110,3 +110,13 @@ test('admin mengelola sekolah, komunitas, mencari akun', () => {
   assert.ok(induk.sekolah.length >= 9 && induk.komunitas.length >= 6);
   assert.deepStrictEqual(induk.kecamatan, ['Kecamatan Selatan', 'Kecamatan Utara']);
 });
+
+test('rekap KS (satu sekolah) langsung terbarui', () => {
+  const s = buatServerPalsu();
+  const { g1 } = kota(s);
+  assert.strictEqual(s.panggil('ks1@contoh.id', 'rekap', { bulan: B }).guru.find((x) => x.idAkun === g1.id).capaian, 25);
+  s.panggil('g1@contoh.id', 'terimaTugas', { bulan: B });
+  s.g.MEMO_ = {};
+  s.g.tambah_('HADIR', { bulan: B, komunitas: 'G1', idAkun: g1.id, hadir: true, oleh: 'x', waktu: 'x' });
+  assert.strictEqual(s.panggil('ks1@contoh.id', 'rekap', { bulan: B }).guru.find((x) => x.idAkun === g1.id).capaian, 50);
+});

@@ -459,6 +459,13 @@ function aksiLepasTautan_(b, s) {
   });
 }
 
+function aksiGuruSekolah_(b, s) {
+  var a = wajibPeran_(s, ['KS']);
+  return { akun: baca_('AKUN').filter(function (x) {
+    return x.peran === 'GURU' && String(x.npsn) === String(a.npsn) && ['AKTIF', 'MENUNGGU'].indexOf(x.status) >= 0;
+  }).map(function (x) { return objekAkunPublik_(x); }).sort(function (p, q) { return p.namaLengkap < q.namaLengkap ? -1 : 1; }) };
+}
+
 function aksiBuatKodeSerah_(b, s) {
   var a = wajibPeran_(s, ['KS']);
   return denganKunci_(function () {
@@ -867,7 +874,8 @@ function kelompokkan_(judul, data, kunciFn) {
 function aksiRekap_(b, s) {
   var a = wajibAkun_(s), bulan = bulanDiminta_(b), p = pilihLingkup_(a, s, b.lingkup ? String(b.lingkup) : ''), l = p.lingkup;
   var kunci = 'rekap:' + sidikHex_(l.jenis + '|' + l.nama + '|' + (l.jenis === 'binaan' || l.jenis === 'sekolah' ? a.id : '') + '|' + bulan);
-  var cache = CacheService.getScriptCache(), lama = cache.get(kunci);
+  // Rekap satu sekolah kecil dan harus segera tampak setelah KS menyetujui: tidak disimpan.
+  var simpan = l.jenis !== 'sekolah', cache = CacheService.getScriptCache(), lama = simpan ? cache.get(kunci) : null;
   if (lama) { var o = JSON.parse(lama); o.pilihan = p.pilihan; return o; }
   var data = dataAnggota_(a, l, bulan), kelompok = [];
   if (l.jenis === 'kota') {
@@ -880,7 +888,7 @@ function aksiRekap_(b, s) {
   }
   var hasil = { bulan: bulan, namaBulan: formatBulan_(bulan), lingkup: l, kelompok: kelompok,
     guru: l.jenis === 'binaan' || l.jenis === 'sekolah' ? data : null };
-  try { cache.put(kunci, JSON.stringify(hasil), MASA_REKAP_DETIK); } catch (e) { /* terlalu besar untuk simpanan: abaikan */ }
+  if (simpan) { try { cache.put(kunci, JSON.stringify(hasil), MASA_REKAP_DETIK); } catch (e) { /* terlalu besar untuk simpanan: abaikan */ } }
   hasil.pilihan = p.pilihan;
   return hasil;
 }
@@ -1014,6 +1022,7 @@ var AKSI = {
   gantiEmail: aksiGantiEmail_,
   lepasTautan: aksiLepasTautan_,
   buatKodeSerah: aksiBuatKodeSerah_,
+  guruSekolah: aksiGuruSekolah_,
   angkatAdmin: aksiAngkatAdmin_,
   kirimTahap: aksiKirimTahap_,
   terimaTugas: aksiTerimaTugas_,

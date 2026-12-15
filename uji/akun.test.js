@@ -122,3 +122,14 @@ test('angkatAdmin hanya untuk super admin', () => {
   assert.strictEqual(s.panggil(s.SUPER, 'angkatAdmin', { idAkun: d.id, jadikan: true }).akun.peran, 'ADMIN');
   assert.strictEqual(s.panggil(s.SUPER, 'angkatAdmin', { idAkun: d.id, jadikan: false }).akun.peran, 'DINAS');
 });
+
+test('guruSekolah: KS melihat akun guru sekolahnya beserta email', () => {
+  const s = buatServerPalsu();
+  siapkanAkun(s, 'ks@contoh.id', 'KS', '10000001');
+  siapkanAkun(s, 'ksb@contoh.id', 'KS', '10000002');
+  siapkanAkun(s, 'guru@contoh.id', 'GURU', '10000001');
+  siapkanAkun(s, 'lain@contoh.id', 'GURU', '10000002');
+  const j = s.panggil('ks@contoh.id', 'guruSekolah');
+  assert.deepStrictEqual(j.akun.map((a) => a.email), ['guru@contoh.id']);
+  assert.strictEqual(s.panggil('guru@contoh.id', 'guruSekolah').kode, 'DITOLAK');
+});
