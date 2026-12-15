@@ -1,6 +1,6 @@
 # CLAUDE.md: kode aplikasi HBG Kota Pekalongan (repo PUBLIK)
 
-Catatan kerja, rancangan, dan keputusan ada di repo privat `yosputra/hbg-pekalongan` (baca `CATATAN.md` dan `BUKU-HARIAN.md` di sana dulu).
+Catatan kerja, rancangan, dan keputusan ada di repo catatan privat milik pemilik (baca `CATATAN.md` dan `BUKU-HARIAN.md` di sana dulu).
 
 Aturan repo ini:
 - Repo ini PUBLIK. Jangan pernah menaruh data pribadi asli, email pemilik, kunci, sandi, atau token. Data contoh harus rekaan (NPSN 10000001–10000008).

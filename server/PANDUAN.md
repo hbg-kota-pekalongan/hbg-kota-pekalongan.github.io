@@ -5,7 +5,7 @@ Seluruh pemasangan memakai **satu akun Google pengelola** (untuk uji coba: akun 
 Waktu yang dibutuhkan sekitar 30–45 menit.
 
 Hasil akhirnya ada tiga:
-- **Halaman aplikasi** di GitHub Pages, misalnya `https://yosputra.github.io/hbg-kota-pekalongan/`
+- **Halaman aplikasi** di GitHub Pages, misalnya `https://hbg-kota-pekalongan.github.io/`
 - **Server** (Apps Script) yang menyimpan data ke Google Sheet
 - **Kunci masuk Google** (Client ID), supaya guru bisa menekan "Masuk dengan Google"
 
@@ -13,11 +13,11 @@ Hasil akhirnya ada tiga:
 
 ## A. Halaman aplikasi (GitHub Pages)
 
-1. Buka repo `hbg-kota-pekalongan` di GitHub.
+1. Buka repo `hbg-kota-pekalongan.github.io` di organisasi GitHub `hbg-kota-pekalongan`.
 2. Klik **Settings**, lalu **Pages** di menu kiri.
 3. Pada **Source**, pilih **Deploy from a branch**.
 4. Pada **Branch**, pilih **main** dan folder **/ (root)**, lalu klik **Save**.
-5. Tunggu 1–2 menit. Alamat halaman akan tampil di bagian atas, misalnya `https://yosputra.github.io/hbg-kota-pekalongan/`.
+5. Tunggu 1–2 menit. Alamat halaman akan tampil di bagian atas, misalnya `https://hbg-kota-pekalongan.github.io/`.
    Catat alamat ini.
 
 ## B. Google Sheet dan server
@@ -42,7 +42,7 @@ Hasil akhirnya ada tiga:
      (Aplikasi hanya meminta nama dan email, jadi tidak perlu pemeriksaan Google.)
 4. Buka **Clients** (atau **Credentials → Create credentials → OAuth client ID**).
    - Jenis: **Web application**. Nama: `Halaman HBG`.
-   - **Authorized JavaScript origins**: klik **Add URI**, isi `https://yosputra.github.io` (tanpa garis miring dan tanpa nama repo di belakangnya).
+   - **Authorized JavaScript origins**: klik **Add URI**, isi `https://hbg-kota-pekalongan.github.io` (tanpa garis miring di belakangnya).
    - Klik **Create**.
 5. Salin **Client ID** yang tampil (berakhiran `.apps.googleusercontent.com`). Ini bukan rahasia, tetapi simpan baik-baik.
 
