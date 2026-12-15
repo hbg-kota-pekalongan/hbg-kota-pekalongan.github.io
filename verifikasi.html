@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cek sertifikat · Hari Belajar Guru Kota Pekalongan</title>
+<link rel="stylesheet" href="hbg.css">
+</head>
+<body>
+<header class="atas"><div class="baris"><h1>Hari Belajar Guru<small>Kota Pekalongan</small></h1></div></header>
+<main>
+  <div class="kartu"><h2>Cek keaslian sertifikat</h2>
+    <label for="kode">Kode verifikasi</label>
+    <input id="kode" type="text" maxlength="8" autocapitalize="characters" placeholder="8 huruf/angka di bawah sertifikat">
+    <button class="tombol" id="cek" style="margin-top:10px">Periksa</button>
+  </div>
+  <div id="hasil" aria-live="polite"></div>
+  <div class="ab" style="text-align:center"><a href="./">Halaman utama</a></div>
+</main>
+<script src="konfigurasi.js"></script>
+<script src="umum.js"></script>
+<script src="api.js"></script>
+<script>
+(function () {
+  'use strict';
+  const { $, esc } = HBG;
+  async function periksa() {
+    const kode = $('#kode').value.trim().toUpperCase();
+    if (!kode) { HBG.pesan('Isi kode verifikasi.', 'galat'); return; }
+    $('#hasil').innerHTML = '<div class="memuat">Memeriksa...</div>';
+    const j = await HBG.api('verifikasi', { kode });
+    if (!j.ok) { $('#hasil').innerHTML = `<div class="kartu kotak kuning">${esc(j.pesan)}</div>`; return; }
+    $('#hasil').innerHTML = j.sah
+      ? `<div class="kartu"><span class="lencana l-ok">Sah</span><h2 style="margin-top:8px">${esc(j.nama)}</h2>
+          <div>${esc(j.sekolah)}</div><div class="ab">Hari Belajar Guru · ${esc(j.bulan)}</div><div>Tema: ${esc(j.judul)}</div><div class="ab">Kode ${esc(j.kode)}</div></div>`
+      : '<div class="kartu"><span class="lencana l-me">Tidak ditemukan</span><p>Kode ini tidak terdaftar. Periksa lagi penulisannya.</p></div>';
+  }
+  $('#cek').onclick = (e) => HBG.denganTombol(e.currentTarget, periksa);
+  const awal = new URLSearchParams(location.search).get('kode');
+  if (awal) { $('#kode').value = awal; periksa(); }
+})();
+</script>
+</body>
+</html>
