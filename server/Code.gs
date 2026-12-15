@@ -467,8 +467,328 @@ function aksiAngkatAdmin_(b, s) {
   });
 }
 
+// ---------- Jalur belajar bulanan ----------
+
+function bulanDiminta_(b) {
+  var bulan = b.bulan ? String(b.bulan) : bulanDari_(sekarang_());
+  if (!/^\d{4}-\d{2}$/.test(bulan)) galat_('TIDAK_VALID', 'Bulan tidak sah.');
+  return bulan;
+}
+
+function tema_(bulan) {
+  var t = baca_('TEMA').filter(function (x) { return String(x.bulan) === bulan; })[0];
+  if (!t) return null;
+  return { bulan: bulan, judul: t.judul, tgl1: tglIso_(t.tgl1), tgl2: tglIso_(t.tgl2), tgl3: tglIso_(t.tgl3), tgl4: tglIso_(t.tgl4),
+    kodeSesi: String(t.kodeSesi), batasKode: t.batasKode ? String(t.batasKode) : '' };
+}
+
+function temaPublik_(t) {
+  if (!t) return null;
+  return { bulan: t.bulan, judul: t.judul, namaBulan: formatBulan_(t.bulan),
+    tanggal: [t.tgl1, t.tgl2, t.tgl3, t.tgl4].map(formatTanggal_) };
+}
+
+// Komunitas (gugus/MGMP) akun: guru SMP ikut MGMP pilihannya; lainnya ikut gugus sekolahnya.
+function komunitasAkun_(a) {
+  if (a.mgmp) return String(a.mgmp);
+  var sk = a.npsn ? sekolah_(a.npsn) : null;
+  return sk && sk.gugus ? String(sk.gugus) : '';
+}
+
+function barisJalur_(idAkun, bulan, tahap) {
+  return baca_('JALUR').filter(function (r) { return r.idAkun === idAkun && String(r.bulan) === bulan && Number(r.tahap) === tahap; })[0] || null;
+}
+
+function hadir_(idAkun, bulan, komunitas) {
+  var r = baca_('HADIR').filter(function (x) { return x.idAkun === idAkun && String(x.bulan) === bulan && String(x.komunitas) === komunitas; })[0];
+  return !!(r && (r.hadir === true || r.hadir === 'true' || r.hadir === 'TRUE'));
+}
+
+function terima_(idAkun, bulan) {
+  return baca_('TERIMA').some(function (x) { return x.idAkun === idAkun && String(x.bulan) === bulan; });
+}
+
+function urai_(json) { try { return JSON.parse(json); } catch (e) { return {}; } }
+
+// Status keempat tahap seorang akun: BELUM | MENUNGGU | KEMBALI | SELESAI.
+function statusJalur_(a, bulan) {
+  var hasil = [];
+  for (var t = 1; t <= 4; t++) {
+    var r = t === 2 ? null : barisJalur_(a.id, bulan, t);
+    var o = { tahap: t, status: r ? r.status : 'BELUM', isian: r ? urai_(r.isian) : null, catatan: r ? r.catatan : '' };
+    if (t === 2) {
+      var kom = komunitasAkun_(a), h = kom ? hadir_(a.id, bulan, kom) : true, tr = terima_(a.id, bulan);
+      o.status = h && tr ? 'SELESAI' : (h || tr ? 'MENUNGGU' : 'BELUM');
+      o.hadir = !!(kom && h);
+      o.terima = tr;
+    }
+    hasil.push(o);
+  }
+  return hasil;
+}
+
+function selesaiDari_(jalur) {
+  return jalur.filter(function (x) { return x.status === 'SELESAI'; }).map(function (x) { return x.tahap; });
+}
+
+function tugas_(bulan, komunitas) {
+  var r = baca_('TUGAS').filter(function (x) { return String(x.bulan) === bulan && String(x.komunitas) === komunitas; })[0];
+  return r ? r.teks : null;
+}
+
+function sertifikat_(idAkun, bulan) {
+  return baca_('SERTIFIKAT').filter(function (x) { return x.idAkun === idAkun && String(x.bulan) === bulan; })[0] || null;
+}
+
 function aksiSaya_(b, s) {
-  return { akun: objekAkunPublik_(s.akun, s), email: s.email };
+  var hasil = { akun: objekAkunPublik_(s.akun, s), email: s.email };
+  if (!s.akun) return hasil;
+  var a = s.akun, bulan = bulanDiminta_(b), jalur = statusJalur_(a, bulan), kom = komunitasAkun_(a);
+  hasil.bulan = bulan;
+  hasil.tema = temaPublik_(tema_(bulan));
+  hasil.tahap = jalur;
+  hasil.capaian = capaian_(selesaiDari_(jalur));
+  hasil.komunitas = kom ? (komunitas_(kom) || {}).nama || '' : '';
+  hasil.tugas = kom ? tugas_(bulan, kom) : null;
+  hasil.terbuka = bulanTerbuka_(bulan, sekarang_());
+  var bulanAda = {};
+  baca_('JALUR').forEach(function (r) { if (r.idAkun === a.id) bulanAda[String(r.bulan)] = true; });
+  hasil.riwayat = Object.keys(bulanAda).sort().reverse().map(function (bl) {
+    var t = tema_(bl), sr = sertifikat_(a.id, bl);
+    return { bulan: bl, namaBulan: formatBulan_(bl), judul: t ? t.judul : '', capaian: capaian_(selesaiDari_(statusJalur_(a, bl))),
+      kodeSertifikat: sr ? sr.kode : null };
+  });
+  return hasil;
+}
+
+function periksaBulanIsi_(bulan) {
+  if (bulan > bulanDari_(sekarang_())) galat_('DITOLAK', 'Bulan ini belum dimulai.');
+  if (!bulanTerbuka_(bulan, sekarang_())) galat_('DITOLAK', 'Bulan ini sudah ditutup.');
+  var t = tema_(bulan);
+  if (!t) galat_('TIDAK_ADA', 'Tema bulan ini belum diatur Dinas.');
+  return t;
+}
+
+function isianTahap_(tahap, isian, tema) {
+  var x = isian && typeof isian === 'object' ? isian : {};
+  if (tahap === 1) {
+    var kode = String(x.kode || '').trim();
+    if (kode !== String(tema.kodeSesi)) galat_('DITOLAK', 'Kode sesi tidak cocok.');
+    if (!kodeSesiBerlaku_(tema, sekarang_())) galat_('DITOLAK', 'Kode sesi sudah tidak berlaku. Hubungi Admin Dinas.');
+    var baru = Array.isArray(x.baru) ? x.baru : [], tanya = Array.isArray(x.tanya) ? x.tanya : [];
+    return {
+      baru: [0, 1, 2].map(function (i) { return teks_(baru[i], 'Hal baru ke-' + (i + 1), true); }),
+      tanya: [0, 1].map(function (i) { return teks_(tanya[i], 'Pertanyaan ke-' + (i + 1), true); }),
+      bawa: teks_(x.bawa, 'Hal yang dibawa ke Gugus/MGMP', true)
+    };
+  }
+  if (tahap === 3) return { apa: teks_(x.apa, 'Yang akan dicoba', true), kelas: teks_(x.kelas, 'Kelas', true, 100), kapan: teks_(x.kapan, 'Waktu', true, 100) };
+  if (tahap === 4) {
+    var tautan = teks_(x.tautan, 'Tautan bukti', true, 500);
+    if (!/^https?:\/\/\S+\.\S+/.test(tautan)) galat_('TIDAK_VALID', 'Tautan bukti harus diawali https://');
+    if (x.dapatDibuka !== true) galat_('TIDAK_VALID', 'Pastikan tautan dapat dibuka orang lain, lalu centang.');
+    return { tautan: tautan, dapatDibuka: true, jembatan: teks_(x.jembatan, 'Dulu saya berpikir... sekarang...', true),
+      peristiwa: teks_(x.peristiwa, 'Peristiwa', true), perasaan: teks_(x.perasaan, 'Perasaan', true),
+      pembelajaran: teks_(x.pembelajaran, 'Pembelajaran', true), penerapan: teks_(x.penerapan, 'Penerapan', true) };
+  }
+  galat_('TIDAK_VALID', 'Tahap tidak sah.');
+}
+
+function aksiKirimTahap_(b, s) {
+  var a = wajibAkun_(s), bulan = bulanDiminta_(b), tahap = Number(b.tahap);
+  if ([1, 3, 4].indexOf(tahap) < 0) galat_('TIDAK_VALID', 'Tahap tidak sah.');
+  if (['GURU', 'KS'].indexOf(a.peran) < 0) galat_('DITOLAK', 'Jalur belajar hanya untuk guru dan kepala sekolah.');
+  return sekaliSaja_(b, s, function () {
+    var tema = periksaBulanIsi_(bulan);
+    if (tahap > 1 && a.status !== 'AKTIF') galat_('DITOLAK', 'Akun Bapak/Ibu belum disetujui Kepala Sekolah.');
+    var jalur = statusJalur_(a, bulan);
+    if (tahap > 1 && jalur[tahap - 2].status !== 'SELESAI') galat_('DITOLAK', 'Selesaikan tahap sebelumnya dulu.');
+    var lama = barisJalur_(a.id, bulan, tahap);
+    if (lama && lama.status !== 'KEMBALI') galat_('DITOLAK', 'Tahap ini sudah dikirim.');
+    var isi = isianTahap_(tahap, b.isian, tema);
+    var baris = { idAkun: a.id, bulan: bulan, tahap: tahap, isian: JSON.stringify(isi), status: tahap === 1 ? 'SELESAI' : 'MENUNGGU',
+      catatan: '', oleh: a.id, waktu: iso_(sekarang_()), idKiriman: String(b.idKiriman || '') };
+    if (lama) ubah_('JALUR', lama._baris, baris); else tambah_('JALUR', baris);
+    catat_(a.id, 'kirimTahap' + tahap, bulan);
+    return { tahap: statusJalur_(a, bulan), capaian: capaian_(selesaiDari_(statusJalur_(a, bulan))) };
+  });
+}
+
+function aksiTerimaTugas_(b, s) {
+  var a = wajibAkun_(s), bulan = bulanDiminta_(b);
+  return sekaliSaja_(b, s, function () {
+    periksaBulanIsi_(bulan);
+    if (a.status !== 'AKTIF') galat_('DITOLAK', 'Akun Bapak/Ibu belum disetujui Kepala Sekolah.');
+    if (statusJalur_(a, bulan)[0].status !== 'SELESAI') galat_('DITOLAK', 'Selesaikan tahap sebelumnya dulu.');
+    if (!terima_(a.id, bulan)) tambah_('TERIMA', { bulan: bulan, idAkun: a.id, waktu: iso_(sekarang_()) });
+    catat_(a.id, 'terimaTugas', bulan);
+    return { capaian: capaian_(selesaiDari_(statusJalur_(a, bulan))) };
+  });
+}
+
+// Siapa yang memutuskan tahap 3 dan 4: KS untuk guru sekolahnya; pengawas/penilik binaan untuk KS
+// (dan untuk guru di sekolah tanpa KS); Admin Dinas sebagai cadangan.
+function bolehPutuskanTahap_(oleh, s, target) {
+  if (!target || target.id === (oleh && oleh.id)) return false;
+  if (s.super) return true;
+  if (!oleh || oleh.status !== 'AKTIF') return false;
+  if (target.peran === 'GURU') {
+    var ks = ksAktif_(target.npsn);
+    if (ks) return oleh.id === ks.id;
+  } else if (target.peran !== 'KS') return false;
+  if (oleh.peran === 'ADMIN') return true;
+  if (oleh.peran === 'PENGAWAS' || oleh.peran === 'PENILIK') return binaanDari_(oleh).indexOf(String(target.npsn)) >= 0;
+  return false;
+}
+
+function aksiDaftarTahap_(b, s) {
+  var a = wajibAkun_(s), bulan = bulanDiminta_(b), tahap = Number(b.tahap);
+  if ([3, 4].indexOf(tahap) < 0) galat_('TIDAK_VALID', 'Tahap tidak sah.');
+  var daftar = baca_('JALUR').filter(function (r) {
+    return String(r.bulan) === bulan && Number(r.tahap) === tahap && r.status === 'MENUNGGU';
+  }).map(function (r) {
+    var t = akunId_(r.idAkun);
+    if (!bolehPutuskanTahap_(a, s, t)) return null;
+    var sk = sekolah_(t.npsn);
+    return { idAkun: t.id, namaLengkap: namaLengkap_(t), namaSekolah: sk ? sk.nama : '', isian: urai_(r.isian), waktu: r.waktu };
+  }).filter(Boolean);
+  return { daftar: daftar };
+}
+
+function aksiPutuskanTahap_(b, s) {
+  var a = wajibAkun_(s), bulan = bulanDiminta_(b), tahap = Number(b.tahap);
+  if ([3, 4].indexOf(tahap) < 0) galat_('TIDAK_VALID', 'Tahap tidak sah.');
+  var keputusan = String(b.keputusan || '');
+  if (['SETUJU', 'KEMBALI'].indexOf(keputusan) < 0) galat_('TIDAK_VALID', 'Keputusan tidak sah.');
+  var catatan = teks_(b.catatan, 'Catatan', keputusan === 'KEMBALI', 500);
+  return sekaliSaja_(b, s, function () {
+    if (!bulanTerbuka_(bulan, sekarang_())) galat_('DITOLAK', 'Bulan ini sudah ditutup.');
+    var sasaran;
+    if (b.semua === true) {
+      sasaran = baca_('JALUR').filter(function (r) {
+        return String(r.bulan) === bulan && Number(r.tahap) === tahap && r.status === 'MENUNGGU' && bolehPutuskanTahap_(a, s, akunId_(r.idAkun));
+      });
+    } else {
+      var r = barisJalur_(String(b.idAkun || ''), bulan, tahap);
+      if (!r || !bolehPutuskanTahap_(a, s, akunId_(r.idAkun))) galat_('DITOLAK', 'Bapak/Ibu tidak berwenang memutuskan kiriman ini.');
+      if (r.status !== 'MENUNGGU') galat_('DITOLAK', 'Kiriman ini sudah diputuskan.');
+      sasaran = [r];
+    }
+    var garam = prop_('GARAM');
+    sasaran.forEach(function (r) {
+      ubah_('JALUR', r._baris, { status: keputusan === 'SETUJU' ? 'SELESAI' : 'KEMBALI', catatan: catatan, oleh: a ? a.id : '', waktu: iso_(sekarang_()) });
+      if (tahap === 4 && keputusan === 'SETUJU' && !sertifikat_(r.idAkun, bulan)) {
+        tambah_('SERTIFIKAT', { kode: kodeSertifikat_(r.idAkun, bulan, garam), idAkun: r.idAkun, bulan: bulan, waktu: iso_(sekarang_()) });
+      }
+      catat_(a ? a.id : '', 'putuskanTahap' + tahap + ':' + keputusan, r.idAkun);
+    });
+    return { jumlah: sasaran.length };
+  });
+}
+
+// Anggota komunitas: akun guru/KS (aktif atau menunggu) yang komunitasnya sama.
+function anggota_(komunitas) {
+  return baca_('AKUN').filter(function (a) {
+    return ['GURU', 'KS'].indexOf(a.peran) >= 0 && ['AKTIF', 'MENUNGGU'].indexOf(a.status) >= 0 && komunitasAkun_(a) === komunitas;
+  });
+}
+
+function wajibPic_(s) {
+  var a = wajibAkun_(s);
+  if (a.status !== 'AKTIF' || !a.picGugus) galat_('DITOLAK', 'Bapak/Ibu bukan PIC Gugus/MGMP.');
+  return a;
+}
+
+function aksiAnggotaKomunitas_(b, s) {
+  var a = wajibPic_(s), bulan = bulanDiminta_(b), kom = String(a.picGugus);
+  var daftar = anggota_(kom).map(function (x) {
+    var sk = sekolah_(x.npsn), t1 = barisJalur_(x.id, bulan, 1);
+    return { idAkun: x.id, namaLengkap: namaLengkap_(x), namaSekolah: sk ? sk.nama : '', hadir: hadir_(x.id, bulan, kom),
+      tahap1Selesai: !!(t1 && t1.status === 'SELESAI') };
+  }).sort(function (p, q) { return p.namaLengkap < q.namaLengkap ? -1 : 1; });
+  return { komunitas: { id: kom, nama: (komunitas_(kom) || {}).nama || '' }, anggota: daftar, tugas: tugas_(bulan, kom),
+    terbuka: bulanTerbuka_(bulan, sekarang_()) };
+}
+
+function aksiSimpanHadir_(b, s) {
+  var a = wajibPic_(s), bulan = bulanDiminta_(b), kom = String(a.picGugus);
+  var hadir = Array.isArray(b.hadir) ? b.hadir.map(String) : [];
+  return sekaliSaja_(b, s, function () {
+    if (!bulanTerbuka_(bulan, sekarang_())) galat_('DITOLAK', 'Bulan ini sudah ditutup.');
+    var lama = {};
+    baca_('HADIR').forEach(function (r) { if (String(r.bulan) === bulan && String(r.komunitas) === kom) lama[r.idAkun] = r; });
+    var now = iso_(sekarang_()), n = 0;
+    anggota_(kom).forEach(function (x) {
+      var h = hadir.indexOf(x.id) >= 0;
+      if (h) n++;
+      if (lama[x.id]) ubah_('HADIR', lama[x.id]._baris, { hadir: h, oleh: a.id, waktu: now });
+      else tambah_('HADIR', { bulan: bulan, komunitas: kom, idAkun: x.id, hadir: h, oleh: a.id, waktu: now });
+    });
+    catat_(a.id, 'simpanHadir', kom + ' ' + bulan);
+    return { jumlahHadir: n };
+  });
+}
+
+function aksiSimpanTugas_(b, s) {
+  var a = wajibPic_(s), bulan = bulanDiminta_(b), kom = String(a.picGugus), teks = teks_(b.teks, 'Tugas', true, 2000);
+  return sekaliSaja_(b, s, function () {
+    if (!bulanTerbuka_(bulan, sekarang_())) galat_('DITOLAK', 'Bulan ini sudah ditutup.');
+    var r = baca_('TUGAS').filter(function (x) { return String(x.bulan) === bulan && String(x.komunitas) === kom; })[0];
+    var isi = { bulan: bulan, komunitas: kom, teks: teks, oleh: a.id, waktu: iso_(sekarang_()) };
+    if (r) ubah_('TUGAS', r._baris, isi); else tambah_('TUGAS', isi);
+    catat_(a.id, 'simpanTugas', kom + ' ' + bulan);
+    return {};
+  });
+}
+
+function aksiVerifikasi_(b) {
+  var kode = String(b.kode || '').trim().toUpperCase();
+  if (!/^[A-Z0-9]{8}$/.test(kode)) return { sah: false };
+  var r = baca_('SERTIFIKAT').filter(function (x) { return x.kode === kode; })[0];
+  if (!r) return { sah: false };
+  var a = akunId_(r.idAkun), t = tema_(String(r.bulan)), sk = a ? sekolah_(a.npsn) : null;
+  if (!a) return { sah: false };
+  return { sah: true, kode: kode, nama: namaLengkap_(a), sekolah: sk ? sk.nama : '', bulan: formatBulan_(String(r.bulan)), judul: t ? t.judul : '' };
+}
+
+function aksiAturTema_(b, s) {
+  var a = wajibAdmin_(s), bulan = String(b.bulan || '');
+  if (!/^\d{4}-\d{2}$/.test(bulan)) galat_('TIDAK_VALID', 'Bulan tidak sah.');
+  var judul = teks_(b.judul, 'Tema', true, 200);
+  var tgl = ['tgl1', 'tgl2', 'tgl3', 'tgl4'].map(function (k, i) {
+    var v = tglIso_(b[k]);
+    if (!v || !formatTanggal_(v)) galat_('TIDAK_VALID', 'Tanggal minggu ke-' + (i + 1) + ' wajib diisi.');
+    return v;
+  });
+  if (!/^\d{4}$/.test(String(b.kodeSesi || ''))) galat_('TIDAK_VALID', 'Kode sesi harus 4 angka.');
+  return sekaliSaja_(b, s, function () {
+    var r = baca_('TEMA').filter(function (x) { return String(x.bulan) === bulan; })[0];
+    var isi = { bulan: bulan, judul: judul, tgl1: tgl[0], tgl2: tgl[1], tgl3: tgl[2], tgl4: tgl[3], kodeSesi: String(b.kodeSesi), batasKode: '' };
+    if (r) ubah_('TEMA', r._baris, isi); else tambah_('TEMA', isi);
+    catat_(a.id, 'aturTema', bulan);
+    return { tema: temaPublik_(tema_(bulan)) };
+  });
+}
+
+function aksiPerpanjangKode_(b, s) {
+  var a = wajibAdmin_(s), bulan = String(b.bulan || ''), sampai = Date.parse(String(b.sampai || ''));
+  if (!(sampai > 0)) galat_('TIDAK_VALID', 'Batas waktu tidak sah.');
+  return sekaliSaja_(b, s, function () {
+    var r = baca_('TEMA').filter(function (x) { return String(x.bulan) === bulan; })[0];
+    if (!r) galat_('TIDAK_ADA', 'Tema bulan ini belum diatur.');
+    ubah_('TEMA', r._baris, { batasKode: iso_(sampai) });
+    catat_(a.id, 'perpanjangKode', bulan);
+    return {};
+  });
+}
+
+function aksiDaftarTema_(b, s) {
+  wajibAkun_(s);
+  return { tema: baca_('TEMA').map(function (r) {
+    var t = tema_(String(r.bulan)), o = temaPublik_(t);
+    if (s.akun.peran === 'ADMIN') { o.kodeSesi = t.kodeSesi; o.batasKode = t.batasKode; o.tglIso = [t.tgl1, t.tgl2, t.tgl3, t.tgl4]; }
+    return o;
+  }).sort(function (p, q) { return p.bulan < q.bulan ? 1 : -1; }) };
 }
 
 // ---------- Daftar aksi ----------
@@ -483,9 +803,20 @@ var AKSI = {
   gantiEmail: aksiGantiEmail_,
   lepasTautan: aksiLepasTautan_,
   buatKodeSerah: aksiBuatKodeSerah_,
-  angkatAdmin: aksiAngkatAdmin_
+  angkatAdmin: aksiAngkatAdmin_,
+  kirimTahap: aksiKirimTahap_,
+  terimaTugas: aksiTerimaTugas_,
+  daftarTahap: aksiDaftarTahap_,
+  putuskanTahap: aksiPutuskanTahap_,
+  anggotaKomunitas: aksiAnggotaKomunitas_,
+  simpanHadir: aksiSimpanHadir_,
+  simpanTugas: aksiSimpanTugas_,
+  verifikasi: aksiVerifikasi_,
+  aturTema: aksiAturTema_,
+  perpanjangKode: aksiPerpanjangKode_,
+  daftarTema: aksiDaftarTema_
 };
-var AKSI_TANPA_SESI = { masuk: true };
+var AKSI_TANPA_SESI = { masuk: true, verifikasi: true };
 
 function doGet() { return json_({ ok: true, layanan: LAYANAN }); }
 
