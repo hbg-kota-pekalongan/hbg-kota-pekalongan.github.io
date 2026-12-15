@@ -4,7 +4,7 @@
   const HBG = window.HBG = window.HBG || {};
   const { $, esc } = HBG;
   const GSI_URL = 'https://accounts.google.com/gsi/client';
-  let penungguMasuk = null;   // dipakai saat sesi habis: Promise yang menunggu masuk lagi
+  let penungguMasuk = null;   // dipakai saat sesi habis: { selesai, layar } yang menunggu masuk lagi
   let gsiSiap = null;
 
   const isi = () => $('#isi');
@@ -37,7 +37,15 @@
     const j = await HBG.api('masuk', { idToken: resp && resp.credential });
     if (!j.ok) { HBG.pesan(j.pesan || 'Masuk gagal. Coba lagi.', 'galat'); return; }
     HBG.token.simpan(j.token);
-    if (penungguMasuk) { const p = penungguMasuk; penungguMasuk = null; HBG.tutup(); p(true); return; }
+    if (penungguMasuk) {
+      const p = penungguMasuk; penungguMasuk = null;
+      p.layar.remove();                       // tutup jendela "Masuk lagi" saja; jendela isian tetap terbuka
+      const sama = !!(j.akun && HBG.akun && j.akun.id === HBG.akun.id);
+      p.selesai(sama ? 'sama' : 'lain');
+      if (sama) return;
+      // Masuk dengan akun Google lain: jangan kirim isian atas nama akun itu. Ganti tampilan ke akun baru.
+      HBG.tutup();
+    }
     HBG.email = j.email;
     if (!j.akun) mulaiDaftar();
     else HBG.tampil(j.akun);
@@ -48,8 +56,8 @@
     return new Promise((selesai) => {
       const l = HBG.buka(`<h2>Masuk lagi</h2><p>${esc(teks)}</p><div id="tombolGoogleLagi" style="display:flex;justify-content:center;min-height:44px"></div>
         <button class="tombol dua kecil" id="batalMasuk" style="margin-top:12px">Batal</button>`, { tetap: true });
-      penungguMasuk = selesai;
-      l.querySelector('#batalMasuk').onclick = () => { penungguMasuk = null; l.remove(); selesai(false); };
+      penungguMasuk = { selesai, layar: l };
+      l.querySelector('#batalMasuk').onclick = () => { penungguMasuk = null; l.remove(); selesai('batal'); };
       gambarTombol(l.querySelector('#tombolGoogleLagi'));
     });
   };
@@ -245,7 +253,15 @@
     HBG.mintaMasuk = null;            // saat membuka halaman, sesi habis cukup menampilkan layar masuk
     const j = await HBG.api('saya', {});
     HBG.mintaMasuk = simpan;
-    if (!j.ok) { HBG.token.hapus(); layarMasuk(j.kode === 'SESI_HABIS' ? '' : j.pesan); return; }
+    if (!j.ok && j.kode === 'SESI_HABIS') { HBG.token.hapus(); layarMasuk(); return; }
+    if (!j.ok) {
+      // Gangguan sementara (internet/server): tanda masuk tetap disimpan, cukup coba lagi.
+      isi().innerHTML = `<div class="kartu" style="text-align:center"><h2>Belum tersambung</h2>
+        <div class="kotak kuning">${esc(j.pesan || 'Terjadi gangguan. Coba lagi.')}</div>
+        <button class="tombol" id="cobaLagi" style="margin-top:12px">Coba lagi</button></div>`;
+      $('#cobaLagi').onclick = () => mulai();
+      return;
+    }
     if (!j.akun) { HBG.email = j.email; mulaiDaftar(); return; }
     HBG.tampil(j.akun);
   }

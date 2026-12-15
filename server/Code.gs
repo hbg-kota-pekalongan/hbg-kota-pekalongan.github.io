@@ -37,10 +37,14 @@ function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function denganKunci_(fn) {
+// segar: tab yang harus dibaca ulang setelah kunci didapat, karena permintaan lain mungkin baru saja mengubahnya.
+function denganKunci_(fn, segar) {
   var kunci = LockService.getScriptLock();
   try { kunci.waitLock(TUNGGU_KUNCI_MS); } catch (e) { galat_('SIBUK', 'Server sedang ramai. Mencoba lagi...'); }
-  try { return fn(); } finally { kunci.releaseLock(); }
+  try {
+    (segar || []).forEach(function (tab) { lupakan_(tab); });
+    return fn();
+  } finally { kunci.releaseLock(); }
 }
 
 function prop_(k) { return PropertiesService.getScriptProperties().getProperty(k) || ''; }
@@ -94,7 +98,7 @@ function baca_(tab) {
 
 function lupakan_(tab) {
   delete MEMO_[tab];
-  Object.keys(MEMO_).forEach(function (k) { if (k.indexOf('#' + tab + ':') === 0) delete MEMO_[k]; });
+  lupakanIndeks_(tab);
 }
 
 // Indeks baris menurut kunci, dibuat sekali per permintaan: { kunci: baris terakhir dengan kunci itu }.
@@ -112,18 +116,40 @@ function keBaris_(tab, obj) {
   return SKEMA[tab].map(function (k) { return tulis_(obj[k] === undefined || obj[k] === null ? '' : obj[k]); });
 }
 
+function lupakanIndeks_(tab) {
+  Object.keys(MEMO_).forEach(function (k) { if (k.indexOf('#' + tab + ':') === 0) delete MEMO_[k]; });
+}
+
+// Objek baris seperti hasil baca_ (semua kolom ada, nilai bersih).
+function objekBaris_(tab, obj, baris) {
+  var o = { _baris: baris };
+  SKEMA[tab].forEach(function (k) { o[k] = obj[k] === undefined || obj[k] === null ? '' : obj[k]; });
+  return o;
+}
+
 function tambah_(tab, obj) {
-  lembar_(tab).appendRow(keBaris_(tab, obj));
-  lupakan_(tab);
+  var l = lembar_(tab);
+  l.appendRow(keBaris_(tab, obj));
+  if (MEMO_[tab]) { MEMO_[tab].push(objekBaris_(tab, obj, l.getLastRow())); lupakanIndeks_(tab); }
   return obj;
+}
+
+// Menambah banyak baris dengan satu tulisan.
+function tambahBanyak_(tab, daftar) {
+  if (!daftar.length) return;
+  var l = lembar_(tab), awal = l.getLastRow() + 1;
+  l.getRange(awal, 1, daftar.length, SKEMA[tab].length).setValues(daftar.map(function (o) { return keBaris_(tab, o); }));
+  if (MEMO_[tab]) { daftar.forEach(function (o, i) { MEMO_[tab].push(objekBaris_(tab, o, awal + i)); }); lupakanIndeks_(tab); }
 }
 
 function ubah_(tab, baris, perubahan) {
   var kolom = SKEMA[tab], l = lembar_(tab);
-  var lama = l.getRange(baris, 1, 1, kolom.length).getValues()[0].map(bersih_);
+  var dikenal = MEMO_[tab] ? MEMO_[tab].filter(function (r) { return r._baris === baris; })[0] : null;
+  var lama = dikenal ? kolom.map(function (k) { return dikenal[k]; }) : l.getRange(baris, 1, 1, kolom.length).getValues()[0].map(bersih_);
   var baru = kolom.map(function (k, j) { return Object.prototype.hasOwnProperty.call(perubahan, k) ? perubahan[k] : lama[j]; });
-  l.getRange(baris, 1, 1, kolom.length).setValues([baru.map(tulis_)]);
-  lupakan_(tab);
+  l.getRange(baris, 1, 1, kolom.length).setValues([baru.map(function (v) { return tulis_(v === null || v === undefined ? '' : v); })]);
+  if (dikenal) { kolom.forEach(function (k, j) { dikenal[k] = baru[j] === null || baru[j] === undefined ? '' : baru[j]; }); lupakanIndeks_(tab); }
+  else lupakan_(tab);
 }
 
 // Mengosongkan baris (tanpa menggeser baris lain, agar nomor _baris yang sudah dibaca tetap benar).
@@ -131,7 +157,7 @@ function kosongkan_(tab, baris) {
   var n = SKEMA[tab].length, kosong = [];
   for (var i = 0; i < n; i++) kosong.push('');
   lembar_(tab).getRange(baris, 1, 1, n).setValues([kosong]);
-  lupakan_(tab);
+  if (MEMO_[tab]) { MEMO_[tab] = MEMO_[tab].filter(function (r) { return r._baris !== baris; }); lupakanIndeks_(tab); }
 }
 
 function catat_(idAkun, aksi, sasaran) {
@@ -260,7 +286,7 @@ function aksiMasuk_(b) {
     tambah_('SESI', { sidik: sidik, email: g.email, sub: g.sub, kedaluwarsa: iso_(kedaluwarsa) });
     if (a) catat_(a.id, 'masuk', '');
     return { token: token, akun: objekAkunPublik_(a, { super: superAdmin }), email: g.email };
-  });
+  }, ['AKUN']);
 }
 
 // Sesi pemanggil: { email, sub, super, akun (objek baris AKUN atau null) }.
@@ -270,7 +296,11 @@ function sesiOleh_(b) {
   if (v) { try { sesi = JSON.parse(v); } catch (e) { sesi = null; } }
   if (!sesi) {
     var r = baca_('SESI').filter(function (x) { return x.sidik === sidik; })[0];
-    if (r) sesi = { email: r.email, sub: r.sub, kedaluwarsa: Date.parse(r.kedaluwarsa) };
+    if (r) {
+      sesi = { email: r.email, sub: r.sub, kedaluwarsa: Date.parse(r.kedaluwarsa) };
+      var sisa = Math.floor((sesi.kedaluwarsa - sekarang_()) / 1000);
+      if (sisa > 0) cache.put('sesi:' + sidik, JSON.stringify(sesi), Math.min(sisa, MASA_SESI_DETIK));
+    }
   }
   if (!sesi || !(Number(sesi.kedaluwarsa) > sekarang_())) galat_('SESI_HABIS', 'Silakan masuk lagi.');
   var a = cariAkun_(sesi.email, sesi.sub);
@@ -296,7 +326,7 @@ function wajibAdmin_(s) {
 }
 
 // Kiriman tulis dengan idKiriman yang sama hanya dijalankan sekali; kiriman ulang mendapat jawaban yang sama.
-function sekaliSaja_(b, s, fn) {
+function sekaliSaja_(b, s, fn, segar) {
   var id = typeof b.idKiriman === 'string' ? b.idKiriman : '';
   if (id.length > 64) galat_('TIDAK_VALID', 'Kiriman tidak sah.');
   return denganKunci_(function () {
@@ -305,7 +335,7 @@ function sekaliSaja_(b, s, fn) {
     var hasil = fn() || {};
     if (kunci) cache.put(kunci, JSON.stringify(hasil), MASA_KIRIMAN_DETIK);
     return hasil;
-  });
+  }, segar);
 }
 
 // ---------- Pendaftaran dan persetujuan akun ----------
@@ -313,7 +343,13 @@ function sekaliSaja_(b, s, fn) {
 var PERAN_DAFTAR = ['GURU', 'KS', 'PENGAWAS', 'PENILIK', 'DINAS'];
 
 function ksAktif_(npsn) {
-  return baca_('AKUN').filter(function (a) { return a.peran === 'KS' && a.status === 'AKTIF' && String(a.npsn) === String(npsn); })[0] || null;
+  var m = MEMO_['#AKUN:ks'];
+  if (!m) {
+    m = {};
+    baca_('AKUN').forEach(function (a) { if (a.peran === 'KS' && a.status === 'AKTIF') m[String(a.npsn)] = a; });
+    MEMO_['#AKUN:ks'] = m;
+  }
+  return m[String(npsn)] || null;
 }
 
 function binaanDari_(a) {
@@ -371,7 +407,7 @@ function aksiDaftar_(b, s) {
       if (!k || k.jenis !== 'MGMP') galat_('TIDAK_VALID', 'Pilih MGMP.');
     }
   }
-  return denganKunci_(function () {
+  return sekaliSaja_(b, s, function () {
     var ada = cariAkun_(s.email, s.sub);
     if (ada) return { akun: objekAkunPublik_(ada, s) };
     var status = 'MENUNGGU', oleh = '';
@@ -392,7 +428,7 @@ function aksiDaftar_(b, s) {
     tambah_('AKUN', akun);
     catat_(akun.id, 'daftar', peran);
     return { akun: objekAkunPublik_(akunId_(akun.id), s) };
-  });
+  }, ['AKUN', 'SERAH']);
 }
 
 // Bolehkah pemanggil (akun aktif) memutuskan pendaftaran akun target?
@@ -426,13 +462,15 @@ function aksiPutuskanAkun_(b, s) {
     ubah_('AKUN', t._baris, { status: b.setuju === true ? 'AKTIF' : 'DITOLAK', disetujuiOleh: a.id });
     catat_(a.id, b.setuju === true ? 'setujuiAkun' : 'tolakAkun', t.id);
     return { akun: objekAkunPublik_(akunId_(t.id)) };
-  });
+  }, ['AKUN']);
 }
 
 // KS boleh mengelola guru sekolahnya; Admin boleh mengelola siapa pun.
 function bolehKelola_(oleh, s, target) {
   if (!target) return false;
-  if (s.super || (oleh.peran === 'ADMIN' && oleh.status === 'AKTIF')) return true;
+  if (s.super) return true;
+  // Admin Dinas tidak boleh mengubah akun Admin lain (atau akun pengembang): itu wewenang pengembang aplikasi.
+  if (oleh.peran === 'ADMIN' && oleh.status === 'AKTIF') return target.peran !== 'ADMIN';
   return oleh.peran === 'KS' && oleh.status === 'AKTIF' && target.peran === 'GURU' && String(target.npsn) === String(oleh.npsn);
 }
 
@@ -448,7 +486,7 @@ function aksiGantiEmail_(b, s) {
     ubah_('AKUN', t._baris, { email: email, sub: '' });
     catat_(a.id, 'gantiEmail', t.id);
     return { akun: objekAkunPublik_(akunId_(t.id)) };
-  });
+  }, ['AKUN']);
 }
 
 function aksiLepasTautan_(b, s) {
@@ -459,7 +497,7 @@ function aksiLepasTautan_(b, s) {
     ubah_('AKUN', t._baris, { email: '', sub: '' });
     catat_(a.id, 'lepasTautan', t.id);
     return { akun: objekAkunPublik_(akunId_(t.id)) };
-  });
+  }, ['AKUN']);
 }
 
 function aksiGuruSekolah_(b, s) {
@@ -479,7 +517,7 @@ function aksiBuatKodeSerah_(b, s) {
     tambah_('SERAH', { npsn: String(a.npsn), sidik: sidikHex_(a.npsn + '|' + kode), kedaluwarsa: iso_(sampai), oleh: a.id });
     catat_(a.id, 'buatKodeSerah', a.npsn);
     return { kode: kode, berlakuSampai: iso_(sampai) };
-  });
+  }, ['SERAH']);
 }
 
 function aksiAngkatAdmin_(b, s) {
@@ -491,7 +529,7 @@ function aksiAngkatAdmin_(b, s) {
     ubah_('AKUN', t._baris, { peran: b.jadikan === true ? 'ADMIN' : 'DINAS', status: 'AKTIF' });
     catat_(s.akun ? s.akun.id : '', b.jadikan === true ? 'angkatAdmin' : 'cabutAdmin', t.id);
     return { akun: objekAkunPublik_(akunId_(t.id)) };
-  });
+  }, ['AKUN']);
 }
 
 // ---------- Jalur belajar bulanan ----------
@@ -564,7 +602,7 @@ function tugas_(bulan, komunitas) {
 }
 
 function sertifikat_(idAkun, bulan) {
-  return baca_('SERTIFIKAT').filter(function (x) { return x.idAkun === idAkun && String(x.bulan) === bulan; })[0] || null;
+  return indeks_('SERTIFIKAT', 'a', function (x) { return x.idAkun + '|' + x.bulan; })[idAkun + '|' + bulan] || null;
 }
 
 function aksiSaya_(b, s) {
@@ -637,8 +675,9 @@ function aksiKirimTahap_(b, s) {
       catatan: '', oleh: a.id, waktu: iso_(sekarang_()), idKiriman: String(b.idKiriman || '') };
     if (lama) ubah_('JALUR', lama._baris, baris); else tambah_('JALUR', baris);
     catat_(a.id, 'kirimTahap' + tahap, bulan);
-    return { tahap: statusJalur_(a, bulan), capaian: capaian_(selesaiDari_(statusJalur_(a, bulan))) };
-  });
+    var akhir = statusJalur_(a, bulan);
+    return { tahap: akhir, capaian: capaian_(selesaiDari_(akhir)) };
+  }, ['JALUR']);
 }
 
 function aksiTerimaTugas_(b, s) {
@@ -650,7 +689,7 @@ function aksiTerimaTugas_(b, s) {
     if (!terima_(a.id, bulan)) tambah_('TERIMA', { bulan: bulan, idAkun: a.id, waktu: iso_(sekarang_()) });
     catat_(a.id, 'terimaTugas', bulan);
     return { capaian: capaian_(selesaiDari_(statusJalur_(a, bulan))) };
-  });
+  }, ['TERIMA']);
 }
 
 // Siapa yang memutuskan tahap 3 dan 4: KS untuk guru sekolahnya; pengawas/penilik binaan untuk KS
@@ -701,14 +740,16 @@ function aksiPutuskanTahap_(b, s) {
       if (r.status !== 'MENUNGGU') galat_('DITOLAK', 'Kiriman ini sudah diputuskan.');
       sasaran = [r];
     }
-    var garam = prop_('GARAM');
+    var garam = prop_('GARAM'), now = iso_(sekarang_()), oleh = a ? a.id : '', serti = [], log = [];
     sasaran.forEach(function (r) {
-      ubah_('JALUR', r._baris, { status: keputusan === 'SETUJU' ? 'SELESAI' : 'KEMBALI', catatan: catatan, oleh: a ? a.id : '', waktu: iso_(sekarang_()) });
+      ubah_('JALUR', r._baris, { status: keputusan === 'SETUJU' ? 'SELESAI' : 'KEMBALI', catatan: catatan, oleh: oleh, waktu: now });
       if (tahap === 4 && keputusan === 'SETUJU' && !sertifikat_(r.idAkun, bulan)) {
-        tambah_('SERTIFIKAT', { kode: kodeSertifikat_(r.idAkun, bulan, garam), idAkun: r.idAkun, bulan: bulan, waktu: iso_(sekarang_()) });
+        serti.push({ kode: kodeSertifikat_(r.idAkun, bulan, garam), idAkun: r.idAkun, bulan: bulan, waktu: now });
       }
-      catat_(a ? a.id : '', 'putuskanTahap' + tahap + ':' + keputusan, r.idAkun);
+      log.push({ waktu: now, idAkun: oleh, aksi: 'putuskanTahap' + tahap + ':' + keputusan, sasaran: r.idAkun });
     });
+    tambahBanyak_('SERTIFIKAT', serti);
+    tambahBanyak_('LOG', log);
     return { jumlah: sasaran.length };
   });
 }
@@ -744,13 +785,17 @@ function aksiSimpanHadir_(b, s) {
     if (!bulanTerbuka_(bulan, sekarang_())) galat_('DITOLAK', 'Bulan ini sudah ditutup.');
     var lama = {};
     baca_('HADIR').forEach(function (r) { if (String(r.bulan) === bulan && String(r.komunitas) === kom) lama[r.idAkun] = r; });
-    var now = iso_(sekarang_()), n = 0;
+    var now = iso_(sekarang_()), n = 0, baru = [];
     anggota_(kom).forEach(function (x) {
       var h = hadir.indexOf(x.id) >= 0;
       if (h) n++;
-      if (lama[x.id]) ubah_('HADIR', lama[x.id]._baris, { hadir: h, oleh: a.id, waktu: now });
-      else tambah_('HADIR', { bulan: bulan, komunitas: kom, idAkun: x.id, hadir: h, oleh: a.id, waktu: now });
+      var r = lama[x.id];
+      if (r) {
+        // Hanya tulis baris yang benar-benar berubah, supaya simpan ulang tidak membebani server.
+        if ((r.hadir === true || String(r.hadir).toUpperCase() === 'TRUE') !== h) ubah_('HADIR', r._baris, { hadir: h, oleh: a.id, waktu: now });
+      } else baru.push({ bulan: bulan, komunitas: kom, idAkun: x.id, hadir: h, oleh: a.id, waktu: now });
     });
+    tambahBanyak_('HADIR', baru);
     catat_(a.id, 'simpanHadir', kom + ' ' + bulan);
     return { jumlahHadir: n };
   });
@@ -1011,7 +1056,8 @@ function aksiDaftarAkun_(b, s) {
     var sk = sekolah_(x.npsn);
     return (namaLengkap_(x) + ' ' + x.email + ' ' + x.npsn + ' ' + (sk ? sk.nama : '')).toLowerCase().indexOf(cari) >= 0;
   }).slice(0, 50);
-  return { akun: hasil.map(function (x) { return objekAkunPublik_(x); }) };
+  var emailSuper = normalEmail_(prop_('SUPER_ADMIN'));
+  return { akun: hasil.map(function (x) { return objekAkunPublik_(x, { super: !!emailSuper && normalEmail_(x.email) === emailSuper }); }) };
 }
 
 // ---------- Daftar aksi ----------

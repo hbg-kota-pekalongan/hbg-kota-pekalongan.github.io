@@ -8,7 +8,8 @@ function buatPalsu() {
     maju(ms) { waktu.geser += ms; },
     atur(ms) { waktu.geser = ms - Date.now(); },
   };
-  const hitung = { getValues: 0 };
+  const hitung = { getValues: 0, baca: {}, tulis: {} };
+  const catatTulis = (n) => { hitung.tulis[n] = (hitung.tulis[n] || 0) + 1; };
 
   function buatLembar(nama) {
     const baris = [];
@@ -17,7 +18,7 @@ function buatPalsu() {
       getName: () => nama,
       getLastRow: () => baris.length,
       getLastColumn: () => baris.reduce((m, b) => Math.max(m, b.length), 0),
-      appendRow(b) { baris.push(Array.from(b)); return lembar; },
+      appendRow(b) { catatTulis(nama); baris.push(Array.from(b)); return lembar; },
       deleteRow(n) { baris.splice(n - 1, 1); return lembar; },
       setFrozenRows() { return lembar; },
       getDataRange() { return lembar.getRange(1, 1, Math.max(baris.length, 1), Math.max(lembar.getLastColumn(), 1)); },
@@ -26,6 +27,7 @@ function buatPalsu() {
         return {
           getValues() {
             hitung.getValues++;
+            hitung.baca[nama] = (hitung.baca[nama] || 0) + 1;
             const hasil = [];
             for (let i = 0; i < nr; i++) {
               const b = baris[r - 1 + i] || [], x = [];
@@ -35,6 +37,7 @@ function buatPalsu() {
             return hasil;
           },
           setValues(m) {
+            catatTulis(nama);
             m.forEach((b, i) => {
               while (baris.length < r + i) baris.push([]);
               b.forEach((v, j) => { baris[r - 1 + i][c - 1 + j] = v; });
@@ -89,7 +92,14 @@ function buatPalsu() {
 
   const kunci = {
     sibuk: false, dipegang: 0,
-    waitLock() { if (kunci.sibuk) throw new Error('Lock timeout'); kunci.dipegang++; },
+    // saatMenunggu: dijalankan sekali saat menunggu kunci, meniru permintaan lain yang selesai lebih dulu.
+    saatMenunggu: null,
+    waitLock() {
+      if (kunci.sibuk) throw new Error('Lock timeout');
+      const f = kunci.saatMenunggu; kunci.saatMenunggu = null;
+      if (f) f();
+      kunci.dipegang++;
+    },
     tryLock() { if (kunci.sibuk) return false; kunci.dipegang++; return true; },
     releaseLock() { if (kunci.dipegang > 0) kunci.dipegang--; },
   };

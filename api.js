@@ -36,8 +36,9 @@
       if (!j.ok && j.kode === 'SESI_HABIS' && !sudahMasukLagi && HBG.mintaMasuk) {
         HBG.token.hapus();
         sudahMasukLagi = true;
-        const berhasil = await HBG.mintaMasuk('Waktu masuk Bapak/Ibu sudah habis. Silakan masuk lagi; isian tidak hilang.');
-        if (berhasil) { coba = -1; continue; }
+        const hasil = await HBG.mintaMasuk('Waktu masuk Bapak/Ibu sudah habis. Silakan masuk lagi; isian tidak hilang.');
+        if (hasil === 'sama') { coba = -1; continue; }
+        if (hasil === 'lain') return { ok: false, kode: 'AKUN_LAIN', pesan: 'Bapak/Ibu masuk dengan akun Google lain, jadi isian tadi tidak dikirim.' };
       }
       return j;
     }

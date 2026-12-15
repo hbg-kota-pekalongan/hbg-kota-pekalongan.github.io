@@ -108,6 +108,50 @@ module.exports = {
     await h.ctx.close();
   },
 
+  'sesi habis lalu masuk dengan akun Google lain: isian tidak dikirim atas nama akun itu': async (browser) => {
+    const { s } = siapkan();
+    const h = await bukaHalaman(browser, { server: s, email: 'guru@contoh.id' });
+    const p = h.page;
+    await masuk(h);
+    await p.getByText('Contoh tema').waitFor();
+    await p.getByRole('button', { name: 'Isi kehadiran dan refleksi' }).click();
+    s.maju(6 * JAM + 60000);
+    s.atur(Date.parse('2026-12-03T10:00:00Z'));
+    await p.fill('#kode', '4827');
+    for (const i of [0, 1, 2]) await p.fill('#baru' + i, 'Hal ' + i);
+    await p.fill('#tanya0', 'a'); await p.fill('#tanya1', 'b'); await p.fill('#bawa', 'c');
+    await p.click('#kirimTahap');
+    await p.getByRole('heading', { name: 'Masuk lagi' }).waitFor();
+    await h.gantiEmail('pic@contoh.id');
+    await p.locator('#tombolGoogleLagi .gsi-palsu').click();
+    await tungguPesan(h, 'akun Google lain');
+    s.masuk('pic@contoh.id');
+    assert.strictEqual(s.panggil('pic@contoh.id', 'saya').tahap[0].status, 'BELUM', 'tidak terkirim atas nama akun lain');
+    s.masuk('guru@contoh.id');
+    assert.strictEqual(s.panggil('guru@contoh.id', 'saya').tahap[0].status, 'BELUM');
+    tanpaGalat(h, 'akun lain');
+    await h.ctx.close();
+  },
+
+  'gangguan internet saat membuka halaman: tanda masuk tidak dihapus': async (browser) => {
+    const { s } = siapkan();
+    const h = await bukaHalaman(browser, { server: s, email: 'guru@contoh.id' });
+    const p = h.page;
+    await masuk(h);
+    await p.getByText('Contoh tema').waitFor();
+    await p.route('http://server.uji/exec*', (r) => r.abort());
+    await p.reload();
+    await p.getByRole('heading', { name: 'Belum tersambung' }).waitFor();
+    assert.ok(await p.evaluate(() => localStorage.getItem('hbg-token')), 'tanda masuk masih ada');
+    await p.unroute('http://server.uji/exec*');
+    await p.route('http://server.uji/exec*', (r) => r.fulfill(s.balas(r.request().postData())));
+    await p.click('#cobaLagi');
+    await p.getByText('Contoh tema').waitFor();
+    h.galat = h.galat.filter((g) => !/Failed to load resource|ERR_FAILED/.test(g));
+    tanpaGalat(h, 'gangguan');
+    await h.ctx.close();
+  },
+
   'draf tersimpan bila halaman ditutup': async (browser) => {
     const { s } = siapkan();
     const h = await bukaHalaman(browser, { server: s, email: 'guru@contoh.id' });
