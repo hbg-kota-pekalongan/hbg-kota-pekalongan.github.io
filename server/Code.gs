@@ -290,7 +290,10 @@ function wajibPeran_(s, peranBoleh) {
   return a;
 }
 
-function wajibAdmin_(s) { return wajibPeran_(s, ['ADMIN']); }
+function wajibAdmin_(s) {
+  if (s.super) return wajibAkun_(s);
+  return wajibPeran_(s, ['ADMIN']);
+}
 
 // Kiriman tulis dengan idKiriman yang sama hanya dijalankan sekali; kiriman ulang mendapat jawaban yang sama.
 function sekaliSaja_(b, s, fn) {
@@ -484,6 +487,7 @@ function aksiAngkatAdmin_(b, s) {
   return sekaliSaja_(b, s, function () {
     var t = akunId_(String(b.idAkun || ''));
     if (!t || ['DINAS', 'ADMIN'].indexOf(t.peran) < 0) galat_('TIDAK_VALID', 'Hanya akun Dinas yang dapat diangkat menjadi Admin Dinas.');
+    if (normalEmail_(t.email) === normalEmail_(prop_('SUPER_ADMIN'))) galat_('DITOLAK', 'Akun pengembang aplikasi tidak dapat diubah.');
     ubah_('AKUN', t._baris, { peran: b.jadikan === true ? 'ADMIN' : 'DINAS', status: 'AKTIF' });
     catat_(s.akun ? s.akun.id : '', b.jadikan === true ? 'angkatAdmin' : 'cabutAdmin', t.id);
     return { akun: objekAkunPublik_(akunId_(t.id)) };

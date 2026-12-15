@@ -133,3 +133,10 @@ test('guruSekolah: KS melihat akun guru sekolahnya beserta email', () => {
   assert.deepStrictEqual(j.akun.map((a) => a.email), ['guru@contoh.id']);
   assert.strictEqual(s.panggil('guru@contoh.id', 'guruSekolah').kode, 'DITOLAK');
 });
+
+test('akun pengembang aplikasi tidak bisa dicabut dari Admin', () => {
+  const s = buatServerPalsu();
+  const sup = s.masuk(s.SUPER).akun;
+  assert.strictEqual(s.panggil(s.SUPER, 'angkatAdmin', { idAkun: sup.id, jadikan: false }).kode, 'DITOLAK');
+  assert.strictEqual(s.panggil(s.SUPER, 'daftarAkun', { cari: '' }).ok, true);
+});
